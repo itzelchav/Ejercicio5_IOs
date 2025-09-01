@@ -1,0 +1,359 @@
+enum RolesJuegoEscondidas {
+    case contando
+    case buscando_jugadores
+    case buscando_escondite
+    case escondido
+    case regresando_a_base
+    case encontrado
+    case cantar_victoria
+    case suspendido // el juego vuelve a su estado original
+}
+
+// Nuevo: diferentes estilos de jugador
+enum Comportamiento {
+    case normal
+    case nervioso
+}
+
+// ----------------- PROTOCOLO -----------------
+protocol JugadorDeEscondidas: AnyObject {
+    var rol: RolesJuegoEscondidas { get set }
+    var compañeros_de_juego: [JugadorDeEscondidas] { get set }
+    var nombre: String { get set }
+    var lugar_actual: UbicacionFisica? { get set }
+    var visibilidad: Double { get set }
+    
+    func actualizar() -> Bool
+    func establecer_rol(_ rol_nuevo: RolesJuegoEscondidas) -> Bool
+    func agregarCompañero(_ compañero_nuevo: JugadorDeEscondidas) -> Bool
+}
+
+extension JugadorDeEscondidas {
+    func establecer_rol(_ rol_nuevo: RolesJuegoEscondidas) -> Bool {
+        switch(self.rol){
+            case .suspendido:
+                self.rol = rol_nuevo
+                return true
+            case .cantar_victoria, .encontrado:
+                if rol_nuevo == .suspendido {
+                    self.rol = rol_nuevo
+                    return true
+                }
+                return false
+            default:
+                return false
+        }
+    }
+}
+
+// ----------------- UBICACIONES -----------------
+struct Ubicacion2Dimensiones {
+    var x: Int
+    var y: Int
+    init(_ x:Int, _ y: Int){
+        self.x = x
+        self.y = y
+    }
+}
+
+class UbicacionFisica {
+   var nombre: String
+   var lugaresCercanos: [UbicacionFisica]
+   
+   init(_ nombre: String){
+       self.nombre = nombre
+       self.lugaresCercanos = []
+   }
+   func agregarLugar(_ lugar: UbicacionFisica) -> Bool {
+       for ubicacion in lugaresCercanos {
+           if ubicacion.nombre == lugar.nombre {
+               return false
+           }
+       }
+       lugar.lugaresCercanos.append(self)
+       self.lugaresCercanos.append(lugar)
+       return true
+   }
+}
+
+// ----------------- OBJETOS MAGICOS -----------------
+// Clase para crear objetos magicos que dan ventajas a los jugadores
+class ObjetoMagico {
+    var nombre: String
+    var duracion: Int
+    var efecto: (PersonajeJugable) -> Void    // Que hace cuando se activa
+    var revertir: (PersonajeJugable) -> Void // Que pasa cuando se acaba
+    
+/*La palabra clave @escaping en Swift se usa cuando se pasa una funcion como parametro 
+    (un closure) que se va a usar despues de que termine la funcion donde se paso.
+    Se usa cuando la funcion termina de inmediato pero la accion se guarda y se ejecuta despues, fuera del alcance normal.*/
+    
+    /*Un closure es una funcion que se puede guardar en una variable, pasar como parametro y ejecutar despues*/
+    
+    init(nombre: String, duracion: Int, 
+        efecto: @escaping (PersonajeJugable) -> Void,
+        revertir: @escaping (PersonajeJugable) -> Void) { /*aqui use void porque no me parecio necesario saber 
+         si salio bien o no el objeto magico, el objeto siempre aplica el efecto sin condiciones,
+         no es necesario regresar un false o un true*/
+        self.nombre = nombre
+        self.duracion = duracion
+        self.efecto = efecto
+        self.revertir = revertir
+    }
+}
+
+// ----------------- PERSONAJES -----------------
+class Personaje {
+    var nombre: String
+    var ubicacion: UbicacionFisica?
+    
+    init(_ nombre: String){
+        self.nombre = nombre
+        self.ubicacion = nil
+    }
+    func establecer_ubicacion(_ nueva_ubicacion: UbicacionFisica) -> Bool {
+        if ubicacion == nil {
+            self.ubicacion = nueva_ubicacion
+            return true
+        }
+        if ubicacion!.nombre == nueva_ubicacion.nombre {
+            return false
+        }
+        ubicacion = nueva_ubicacion
+        return true
+    }
+}
+
+class PersonajeJugable: Personaje, JugadorDeEscondidas {
+    var visibilidad: Double
+    var rol: RolesJuegoEscondidas = .suspendido
+    var compañeros_de_juego: [JugadorDeEscondidas] = []
+    var lugar_actual: UbicacionFisica?
+    var numero_contado: Int
+    
+    // NUEVO: comportamiento (por ejemplo, es un jugador nervioso y por eso mismo se mueve mas rapido)
+    var comportamiento: Comportamiento = .normal
+    
+    // NUEVO: inventario y objetos activos
+    var objetos: [ObjetoMagico] = []
+    var objetosActivos: [(objeto: ObjetoMagico, turnosRestantes: Int)] = []
+    
+    init(_ nombre: String, visibilidad: Double, comportamiento: Comportamiento = .normal) {
+        self.visibilidad = visibilidad
+        self.comportamiento = comportamiento
+        self.numero_contado = 0
+        super.init(nombre)
+        lugar_actual = nil
+    }
+    
+    func actualizar()->Bool {
+        // Antes de todo, revisamos objetos magicos activos
+        actualizarObjetos()
+        
+        switch(rol){
+            case .contando:
+                self.contar_para_buscar()
+                
+            case .buscando_jugadores:
+                self.identificar_jugadores()
+                self.moverse_de_lugar()
+      
+            case .buscando_escondite:
+                moverse_de_lugar()
+                let quedarse_quieto = Int.random(in: 0...10)
+                if(quedarse_quieto % 3 == 0){
+                    self.rol = .escondido
+                }
+                
+            case .cantar_victoria:
+                print("\(nombre) canta victoria!") 
+            
+            case .suspendido:
+                print("YO \(nombre) he perdido")
+                
+            default:
+                break
+        }
+        return false
+    }
+    
+    func identificar_jugadores() {
+        // Busca jugadores en el mismo lugar
+        for compañero in compañeros_de_juego {
+            if compañero.lugar_actual!.nombre == self.lugar_actual!.nombre {
+               let probabilidad_de_omitir = Int(compañero.visibilidad * 100)
+               let suerte = Int.random(in: 0...100)
+               
+               if suerte > probabilidad_de_omitir {
+                   compañero.rol = .suspendido
+                   print("\(nombre) encontro a \(compañero.nombre) en \(self.lugar_actual!.nombre)")
+               }
+            }
+        }
+    }
+    
+    func moverse_de_lugar() {
+        guard let actual = lugar_actual else { return }
+        if actual.lugaresCercanos.isEmpty { return }
+        
+        let indice_nuevo_lugar = Int.random(in: 0..<actual.lugaresCercanos.count)
+        let nuevo_lugar = actual.lugaresCercanos[indice_nuevo_lugar]
+        
+        // Jugador normal: 50% chance de moverse
+        // Jugador nervioso: 90% chance de moverse
+        let probabilidad = (comportamiento == .nervioso) ? 9 : 5
+        let suerte = Int.random(in: 0...10)
+        
+        if suerte < probabilidad {
+            cambiar_de_lugar_a(nuevo_lugar)
+            if comportamiento == .nervioso {
+                print("\(nombre) (nervioso) se movio rapido a \(nuevo_lugar.nombre)")
+            }
+        }
+    }
+    
+    func contar_para_buscar() {
+        numero_contado += 1
+        print("soy \(nombre) y voy en el \(numero_contado)")
+        if numero_contado > 5 {
+            self.rol = .buscando_jugadores
+        }
+    }
+    
+    func cambiar_de_lugar_a(_ ubicacion: UbicacionFisica) -> Bool {
+        if self.lugar_actual == nil {
+            self.lugar_actual = ubicacion
+            return true
+        }
+        if ubicacion.nombre == self.lugar_actual!.nombre {
+            return false
+        }
+        lugar_actual = ubicacion
+        return true 
+    }
+    
+    func agregarCompañero(_ compañero_nuevo: JugadorDeEscondidas) -> Bool {
+        if compañero_nuevo.nombre == self.nombre {
+            return false
+        }
+        for compañero in compañeros_de_juego {
+            if compañero.nombre == compañero_nuevo.nombre {
+                return false 
+            }
+        }
+        compañeros_de_juego.append(compañero_nuevo)
+        return true
+    }
+    
+    // ----------- Objetos magicos -----------
+    func recogerObjeto(_ objeto: ObjetoMagico) {
+        // Guardar objeto en inventario
+        objetos.append(objeto)
+    }
+    
+    func usarObjeto(nombre: String) {
+        // Buscar objeto en inventario
+        if let index = objetos.firstIndex(where: { $0.nombre == nombre }) {
+            let objeto = objetos[index]
+            // Aplicar efecto
+            objeto.efecto(self)
+            objetos.remove(at: index)
+            // Guardar como activo para llevar cuenta de turnos
+            objetosActivos.append((objeto, objeto.duracion))
+                print("\(self.nombre) uso el objeto: \(objeto.nombre)")
+        }
+    }
+    
+    func actualizarObjetos() {
+        // Restar turnos a objetos activos
+        for i in (0..<objetosActivos.count).reversed() {
+            objetosActivos[i].turnosRestantes -= 1
+            if objetosActivos[i].turnosRestantes <= 0 {
+                // Se acaba el efecto de revertir
+                objetosActivos[i].objeto.revertir(self)
+                    print("\(self.nombre) perdio el efecto de \(objetosActivos[i].objeto.nombre)")
+                //objetosActivos.remove(at: i)
+            }
+        }
+    }
+}
+
+// ----------------- FUNCIONES DE JUEGO -----------------
+func iniciar_juego(jugadores: [JugadorDeEscondidas]) {
+    let numero_del_jugador_que_busca = Int.random(in: 0..<jugadores.count)
+    var jugador_que_busca: JugadorDeEscondidas = jugadores[numero_del_jugador_que_busca]
+    
+    jugador_que_busca.establecer_rol(.contando)
+    
+    for jugador in jugadores {
+        jugador_que_busca.agregarCompañero(jugador)
+        if jugador.rol == .suspendido {
+           jugador.establecer_rol(.buscando_escondite)
+        }
+    }
+}
+
+// ----------------- ESCENARIO DE PRUEBA -----------------
+let loby = UbicacionFisica("Loby")
+let oficina = UbicacionFisica("Oficina")
+let sala_de_estar = UbicacionFisica("Sala de estar")
+let salon = UbicacionFisica("Salon")
+let baños = UbicacionFisica("Baños")
+
+loby.agregarLugar(sala_de_estar)
+loby.agregarLugar(salon)
+loby.agregarLugar(oficina)
+sala_de_estar.agregarLugar(baños)
+salon.agregarLugar(baños)
+
+var jugadores: [PersonajeJugable] = []
+// Bill es nervioso
+jugadores.append(PersonajeJugable("Bill", visibilidad: 0.5, comportamiento: .nervioso))
+jugadores.append(PersonajeJugable("Wally", visibilidad: 0.1))
+jugadores.append(PersonajeJugable("Chuchito", visibilidad: 0.2))
+jugadores.append(PersonajeJugable("Anabelle", visibilidad: 0.9))
+
+// Crear objeto magico: Capa de invisibilidad
+let capaInvisibilidad = ObjetoMagico(
+    nombre: "Capa de invisibilidad",
+    duracion: 3,
+    efecto: { jugador in
+        jugador.visibilidad = 0.0
+    },
+    revertir: { jugador in
+        jugador.visibilidad = 0.5
+    }
+)
+
+// Bill recibe la capa y la usa
+jugadores[0].recogerObjeto(capaInvisibilidad)
+jugadores[0].usarObjeto(nombre: "Capa de invisibilidad")
+
+// Iniciar partida
+iniciar_juego(jugadores: jugadores)
+
+// Todos empiezan en el Loby
+for jugador in jugadores {
+    jugador.cambiar_de_lugar_a(loby)
+}
+
+// ----------------- CICLO DEL JUEGO -----------------
+var ciclo_actual = 0
+
+while true {
+    print("\n--- Ciclo \(ciclo_actual) ---")
+    for jugador in jugadores {
+        jugador.actualizar()
+    }
+    
+    for jugador in jugadores {
+        print("El rol de \(jugador.nombre) es \(jugador.rol)")
+        print("Estoy en \(jugador.lugar_actual?.nombre ?? "No se")")
+        print("Visibilidad: \(jugador.visibilidad)")
+    }
+   
+   ciclo_actual += 1 
+   if ciclo_actual > 15 {
+       break
+   }
+}
